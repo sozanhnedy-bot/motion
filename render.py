@@ -174,7 +174,7 @@ def cover_crop(img, w, h):
     return img.crop((x, y, x + w, y + h))
 
 
-def background(spec_img, w, h):
+def background(spec_img, w, h, scrim_from=None):
     if spec_img and Path(spec_img).exists():
         bg = cover_crop(Image.open(spec_img).convert("RGB"), w, h)
         bg = Image.blend(bg, Image.new("RGB", (w, h), (0, 0, 0)), 0.12)
@@ -184,12 +184,19 @@ def background(spec_img, w, h):
         for y in range(h):
             t = y / max(1, h - 1)
             d.line([(0, y), (w, y)], fill=tuple(int(BG_A[i] + (BG_B[i] - BG_A[i]) * t) for i in range(3)))
-    # سكرم سفلي: النص يبان على أي صورة
+    # سكرم سفلي: النص يبان على أي صورة، حتى لو بيضاء
+    top = scrim_from if scrim_from is not None else int(h * 0.55)
+    ramp = max(120, int(h * 0.16))
     scrim = Image.new("L", (1, h), 0)
     px = scrim.load()
     for y in range(h):
-        t = max(0.0, (y - h * 0.42) / (h * 0.58))
-        px[0, y] = int(218 * (t ** 1.6))
+        if y <= top - ramp:
+            a = 0
+        elif y < top:
+            a = int(200 * ((y - (top - ramp)) / ramp) ** 1.3)
+        else:
+            a = min(248, int(200 + 48 * min(1.0, (y - top) / (h * 0.10))))
+        px[0, y] = a
     scrim = scrim.resize((w, h))
     bg = Image.composite(Image.new("RGB", (w, h), (0, 0, 0)), bg, scrim)
     # سكرم علوي خفيف للشارة
@@ -205,13 +212,14 @@ def background(spec_img, w, h):
 def draw_card(spec, idx, total, L, out_png, cover=False, cfg=None):
     w, h = L["w"], L["h"]
     m = L["margin"]
-    bg = background(spec.get("image"), w, h)
+    bg = None
     fg = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     d = ImageDraw.Draw(fg)
     maxw = w - 2 * m
     bottom = h - L["safe_bottom"]
 
     if cover:
+        bg = background(spec.get("image"), w, h)
         title = cfg.get("title") or spec.get("title") or ""
         ft = load_font(L["title"] + 14, "Bold")
         check_glyphs(title, ft)
@@ -258,6 +266,13 @@ def draw_card(spec, idx, total, L, out_png, cover=False, cfg=None):
     for t, f in ((kicker, fk), (title, ft), (body, fb), (credit, fc)):
         if t:
             check_glyphs(t, f)
+
+    block_h = (int(fc.size * 2.7) if credit else 0) + len(body_lines) * int(size * L["lh"])
+    if title_lines:
+        block_h += 26 + len(title_lines) * int(ft.size * 1.42) + 18
+    if kicker:
+        block_h += int(fk.size * 1.5)
+    bg = background(spec.get("image"), w, h, scrim_from=bottom - block_h)
 
     y = bottom
     if credit:
@@ -359,7 +374,10 @@ def render(aspect, settings, cards):
             die("الكارت %d مفيهوش سطر مصدر. كل كارت لازم يكون معاه مصدره (credit:)." % (i + 1))
         img = card.get("image")
         if img:
-            img = str((ROOT / img) if not Path(img).is_absolute() else Path(img))
+            ip = Path(img) if Path(img).is_absolute() else (ROOT / img)
+            if not ip.exists():
+                die("الكارت %d بيشاور على صورة مش موجودة: %s" % (i + 1, img))
+            img = str(ip)
         bg, fg = wd / ("c%02d_bg.png" % i), wd / ("c%02d_fg.png" % i)
         draw_card({**card, "image": img}, i, len(cards), L, (bg, fg), cfg=settings)
         d = num(card, "duration", 6.0)
