@@ -12,7 +12,7 @@
 
 ---
 
-صورة: images/sample-photo.jpg
+# صورة: images/sample-photo.jpg   ← لما تحط صورتك، شيل علامة #
 مدة: 6
 شارة: نموذج
 عنوان: ده كارت تجريبي
