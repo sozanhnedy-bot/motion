@@ -1,0 +1,56 @@
+name: render
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "spec.txt"
+      - "images/**"
+      - "render.py"
+      - ".github/workflows/render.yml"
+  workflow_dispatch:
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: أدوات النظام + الخط
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg libraqm0 libfribidi0 libharfbuzz0b fonts-noto-core
+          mkdir -p fonts
+          if [ ! -s fonts/NotoSansArabic.ttf ]; then
+            curl -sSL -o fonts/NotoSansArabic.ttf \
+              "https://github.com/google/fonts/raw/main/ofl/notosansarabic/NotoSansArabic%5Bwdth,wght%5D.ttf"
+          fi
+          ls -l fonts/
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Pillow + تأكيد إن تشكيل العربي شغال
+        run: |
+          python -m pip install --upgrade pip -q
+          python -m pip install -q "pillow>=10.1"
+          python -c "from PIL import features; ok=features.check('raqm'); print('raqm:', ok); assert ok, 'libraqm مش متاح'"
+
+      - name: رندر الفيديو
+        run: python render.py
+
+      - name: تأكيد إن الملفات طلعت
+        run: |
+          ls -lh out/
+          test -s out/vertical.mp4
+          test -s out/horizontal.mp4
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: video
+          path: |
+            out/vertical.mp4
+            out/horizontal.mp4
+          retention-days: 30
