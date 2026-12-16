@@ -50,6 +50,11 @@ KEYS = {
 AR_DIGITS = str.maketrans("0123456789", "٠١٢٣٤٥٦٧٨٩")
 
 
+def textdir(s):
+    """اتجاه السطر: عربي لو فيه حروف عربي، وإلا لاتيني."""
+    return "rtl" if re.search(r"[\u0600-\u06FF]", s or "") else "ltr"
+
+
 def ar(n):
     return str(n).translate(AR_DIGITS)
 
@@ -234,7 +239,7 @@ def draw_card(spec, idx, total, L, out_png, cover=False, cfg=None):
             ff = load_font(L["footer"], "Medium")
             check_glyphs(cfg["footer"], ff)
             d.text((w - m, h - L["safe_bottom"] + 56), cfg["footer"], font=ff, fill=FOOTER_C,
-                   anchor="ra", direction="ltr")
+                   anchor="ra", direction=textdir(cfg["footer"]), language="ar")
         bg.convert("RGB").save(out_png[0])
         fg.save(out_png[1])
         return
@@ -298,7 +303,7 @@ def draw_card(spec, idx, total, L, out_png, cover=False, cfg=None):
     if cfg.get("footer"):
         check_glyphs(cfg["footer"], ff)
         d.text((w - m, h - L["safe_bottom"] + 60), cfg["footer"], font=ff, fill=FOOTER_C,
-               anchor="ra", direction="ltr")
+               anchor="ra", direction=textdir(cfg["footer"]), language="ar")
     seg_w, gap, seg_h = 30, 8, 6
     x = m
     yb = h - L["safe_bottom"] + 56
