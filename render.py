@@ -45,6 +45,9 @@ KEYS = {
     "crossfade": "crossfade", "انتقال": "crossfade",
     "fps": "fps", "معدل": "fps",
     "name": "name", "اسم": "name",
+    "number": "number", "رقم": "number",
+    "unit": "unit", "وحدة": "unit",
+    "number_from": "number_from", "رقم_من": "number_from",
 }
 
 AR_DIGITS = str.maketrans("0123456789", "٠١٢٣٤٥٦٧٨٩")
@@ -248,6 +251,8 @@ def draw_card(spec, idx, total, L, out_png, cover=False, cfg=None):
     title = spec.get("title", "")
     body = spec.get("body", "")
     credit = spec.get("credit", "")
+    number = spec.get("number", "")
+    unit = spec.get("unit", "")
 
     fk = load_font(L["kicker"], "Medium")
     fb = load_font(L["body"], "Regular")
@@ -272,7 +277,17 @@ def draw_card(spec, idx, total, L, out_png, cover=False, cfg=None):
         if t:
             check_glyphs(t, f)
 
+    nsize = int(L["title"] * 1.85)
+    fnum = load_font(nsize, "Bold") if number else None
+    funit = load_font(int(L["title"] * 0.52), "Medium") if unit else None
+    if number:
+        check_glyphs(ar(int(float(number))), fnum)
+    if unit:
+        check_glyphs(unit, funit)
+    num_h = ((int(nsize * 0.95) + 44) if number else 0) + (int(funit.size * 1.7) if unit else 0)
+
     block_h = (int(fc.size * 2.7) if credit else 0) + len(body_lines) * int(size * L["lh"])
+    block_h += num_h
     if title_lines:
         block_h += 26 + len(title_lines) * int(ft.size * 1.42) + 18
     if kicker:
@@ -298,6 +313,16 @@ def draw_card(spec, idx, total, L, out_png, cover=False, cfg=None):
         y -= int(fk.size * 1.5)
         d.text((w - m, y), kicker, font=fk, fill=ACCENT, anchor="ra", direction="rtl", language="ar")
 
+    # الرقم المتحرك: المكان هنا، والقيمة بتترسم فريم فريم في render()
+    num_y = None
+    if number:
+        y -= 44
+        if unit:
+            y -= int(funit.size * 1.7)
+            d.text((w - m, y), unit, font=funit, fill=ACCENT,
+                   anchor="ra", direction="rtl", language="ar")
+        num_y = y - int(nsize * 0.95)
+
     # توقيع + عدّاد
     ff = load_font(L["footer"], "Medium")
     if cfg.get("footer"):
@@ -317,6 +342,9 @@ def draw_card(spec, idx, total, L, out_png, cover=False, cfg=None):
 
     bg.convert("RGB").save(out_png[0], quality=95)
     fg.save(out_png[1])
+    if number:
+        return dict(value=float(number), start=float(spec.get("number_from") or 0),
+                    size=nsize, y=num_y, baseline=num_y + int(nsize * 0.80), margin=m, w=w)
 
 
 # ---------------------------------------------------------------- ffmpeg
@@ -338,6 +366,49 @@ def clip(bg, fg, dur, L, fps, out):
          "setsar=1[b];[b][1:v]overlay=0:0:format=auto,format=yuv420p[v]" % (w2, h2, w2, h2, z, w, h, fps),
          "-map", "[v]", "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
          "-pix_fmt", "yuv420p", "-r", str(fps), str(out)])
+
+
+def clip_number(bg, pattern, dur, L, fps, out):
+    """زي clip() لكن الطبقة العلوية سلسلة فريمات، وآخر فريم بيثبت لآخر الكارت."""
+    w, h = L["w"], L["h"]
+    w2, h2 = w * 2, h * 2
+    z = "min(1.0+%.6f*on,1.06)" % (0.06 / max(1.0, dur * fps))
+    run(["ffmpeg", "-y", "-loop", "1", "-framerate", str(fps), "-t", "%.3f" % dur, "-i", str(bg),
+         "-framerate", str(fps), "-i", str(pattern),
+         "-filter_complex",
+         "[0:v]scale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d,"
+         "zoompan=z='%s':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s=%dx%d:fps=%d,"
+         "setsar=1[b];[b][1:v]overlay=0:0:format=auto:eof_action=repeat,format=yuv420p[v]" % (w2, h2, w2, h2, z, w, h, fps),
+         "-map", "[v]", "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+         "-pix_fmt", "yuv420p", "-r", str(fps), str(out)])
+
+
+def paste_number(img, text, font, x_right, y_baseline):
+    """يلزق الرقم محاذي لليمين وبقاعدة واحدة، بالحبر نفسه مش بصندوق الخط."""
+    tmp = Image.new("RGBA", (font.size * (len(text) + 2), font.size * 3), (0, 0, 0, 0))
+    ImageDraw.Draw(tmp).text((font.size, font.size), text, font=font, fill=TEXT,
+                             anchor="la", direction="ltr")
+    bb = tmp.getbbox()
+    if not bb:
+        return
+    tmp = tmp.crop(bb)
+    img.alpha_composite(tmp, (int(x_right - tmp.width), int(y_baseline - tmp.height)))
+
+
+def number_frames(fg_png, meta, dur, fps, wd, prefix):
+    """يولّد فريمات الطبقة العلوية والرقم بيعدّ من الصفر للقيمة."""
+    fg = Image.open(fg_png).convert("RGBA")
+    font = load_font(meta["size"], "Bold")
+    n = max(2, min(int(round(1.15 * fps)), int(dur * fps)))
+    lead = int(round(0.45 * fps))          # ثبات قصير الأول، عشان العدّ ما يقعش تحت الانتقال
+    for i in range(lead + n):
+        t = 0.0 if i < lead else (i - lead + 1) / n
+        e = 1 - (1 - t) ** 2.2
+        v = int(round(meta["start"] + (meta["value"] - meta["start"]) * e))
+        img = fg.copy()
+        paste_number(img, ar(v), font, meta["w"] - meta["margin"], meta["baseline"])
+        img.save(wd / ("%s%03d.png" % (prefix, i)))
+    return wd / (prefix + "%03d.png"), lead + n
 
 
 def concat(clips, durs, xf, out):
@@ -384,10 +455,16 @@ def render(aspect, settings, cards):
                 die("الكارت %d بيشاور على صورة مش موجودة: %s" % (i + 1, img))
             img = str(ip)
         bg, fg = wd / ("c%02d_bg.png" % i), wd / ("c%02d_fg.png" % i)
-        draw_card({**card, "image": img}, i, len(cards), L, (bg, fg), cfg=settings)
+        meta = draw_card({**card, "image": img}, i, len(cards), L, (bg, fg), cfg=settings)
         d = num(card, "duration", 6.0)
         c = wd / ("c%02d.mp4" % i)
-        clip(bg, fg, d, L, fps, c); seq.append(c); durs.append(d)
+        if meta:
+            pat, nfr = number_frames(fg, meta, d, fps, wd, "c%02d_n" % i)
+            print("  رقم %s: %d فريم" % (ar(int(meta["value"])), nfr))
+            clip_number(bg, pat, d, L, fps, c)
+        else:
+            clip(bg, fg, d, L, fps, c)
+        seq.append(c); durs.append(d)
 
     out = OUT / ("%s.mp4" % aspect)
     concat(seq, durs, xf, out)
